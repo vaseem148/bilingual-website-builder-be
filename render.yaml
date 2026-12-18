@@ -1,0 +1,35 @@
+# Render Blueprint: free web service in Frankfurt. The database is external (Neon, free tier):
+# set DATABASE_URL to Neon's *direct* (non-pooled) connection string after the first sync.
+# LISTEN/NOTIFY (realtime presence and "page saved" events) does not work through PgBouncer.
+services:
+  - type: web
+    name: safha-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install uv==0.10.9 && uv sync --frozen --no-dev --compile-bytecode
+    startCommand: .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: WEB_ORIGIN # e.g. https://safha.vercel.app, add after the web app is deployed
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      # 512 MB RAM: a small pool; uploads live in Postgres (bytea), not on the ephemeral disk.
+      - key: DB_POOL_SIZE
+        value: "4"
+      - key: DB_MAX_OVERFLOW
+        value: "4"
+      - key: AI_ENABLED
+        value: "true"
+      - key: ANTHROPIC_API_KEY # optional: without it generation uses templates, translation uses the glossary
+        sync: false
