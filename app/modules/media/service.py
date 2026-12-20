@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 from sqlalchemy import select
 
 from app.blocks.localized import LocalizedText
@@ -26,6 +26,7 @@ Image.MAX_IMAGE_PIXELS = 40_000_000
 ACCEPTED_FORMATS = {"JPEG", "PNG", "WEBP", "GIF"}
 LARGE_WIDTH = 1600
 SMALL_WIDTH = 640
+MAX_HEIGHT = 16_000  # WebP itself ends at 16,383 pixels
 WEBP_QUALITY = 82
 
 
@@ -71,8 +72,7 @@ class Processed:
 
 def _encode(image: Image.Image, width: int) -> bytes:
     copy = image.copy()
-    if copy.width > width:
-        copy.thumbnail((width, width * 10), Image.Resampling.LANCZOS)
+    copy.thumbnail((width, MAX_HEIGHT), Image.Resampling.LANCZOS)  # never enlarges
     buffer = io.BytesIO()
     copy.save(buffer, "WEBP", quality=WEBP_QUALITY, method=4)
     return buffer.getvalue()
@@ -89,7 +89,11 @@ def process_image(data: bytes) -> Processed:
         image.seek(0)
         image = ImageOps.exif_transpose(image)
         image = image.convert("RGBA" if image.mode in ("RGBA", "LA", "P") else "RGB")
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+    except AppError:
+        raise
+    except Exception as exc:
+        # The decoders answer a damaged file with many kinds of errors: OSError, SyntaxError,
+        # ValueError, struct.error … All of them mean the same to the person who uploads it.
         raise AppError("UNSUPPORTED_FILE", "This file is not a readable image", 415) from exc
     large = _encode(image, LARGE_WIDTH)
     small = _encode(image, SMALL_WIDTH)

@@ -74,3 +74,28 @@ async def test_rejects_non_images_and_large_files(
         headers=owner.headers,
     )
     assert huge.status_code == 413
+
+
+async def test_damaged_and_very_tall_pictures(
+    client: httpx.AsyncClient, db: Database, settings: Settings
+) -> None:
+    """Decoders answer damaged files with many kinds of errors; WebP ends at 16,383 pixels."""
+    workspace_id, (owner,) = await make_team(db, settings, Role.OWNER)
+    url = f"/api/workspaces/{workspace_id}/media"
+    good = _png(64, 64)
+    for damaged in (
+        good.replace(b"IDAT", b"\x00\x01\x02\x03"),  # SyntaxError: broken PNG file
+        good[:20],
+        good[:-30],
+        good[:16] + b"\x00" * 8 + good[24:],  # a picture without a size
+    ):
+        answer = await client.post(
+            url, files={"file": ("damaged.png", damaged, "image/png")}, headers=owner.headers
+        )
+        assert answer.status_code == 415, answer.text
+        assert answer.json()["error"]["code"] == "UNSUPPORTED_FILE"
+    tall = await client.post(
+        url, files={"file": ("menu.png", _png(100, 20_000), "image/png")}, headers=owner.headers
+    )
+    assert tall.status_code == 201, tall.text
+    assert (tall.json()["width"], tall.json()["height"]) == (80, 16_000)

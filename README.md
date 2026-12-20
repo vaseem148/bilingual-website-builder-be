@@ -329,12 +329,14 @@ Every template is tested to pass the checklist, and so is every AI-generated sit
 Uploads (JPEG, PNG, WebP, GIF, max 5 MB) are decoded with Pillow, EXIF-rotated, resized to 1600 px
 and 640 px and stored as **WebP bytes in PostgreSQL**. That is deliberate: Render's free plan has
 512 MB RAM and an ephemeral disk, so files on disk would vanish on redeploy. Images are served
-with an immutable `Cache-Control` and their alt text is bilingual.
+with an immutable `Cache-Control` and their alt text is bilingual. Damaged files are refused with a 415.
 
 ## Security
 
 - Argon2id passwords; 15-minute JWT access tokens; refresh tokens in an httpOnly, SameSite=Lax
-  cookie, rotated on every use with reuse detection (a replayed token revokes its whole family).
+  cookie, rotated on every use with reuse detection (a replayed token revokes its whole family). For
+  30 seconds a used token still works, because a page that is reloaded while it loads never receives
+  its new cookie.
 - Roles checked per request in one place (`require_site`); the last owner cannot be removed.
 - Rate limits: login, registration, uploads, AI calls and public lead submissions (with a honeypot).
 - nh3 sanitising, link scheme allow-list, strict document schema, CORS limited to `WEB_ORIGIN`.
@@ -345,7 +347,7 @@ with an immutable `Cache-Control` and their alt text is bilingual.
 ```bash
 uv run ruff check . && uv run ruff format --check .
 uv run mypy app tests scripts
-uv run pytest --cov=app        # 63 tests, ~70 s, 86% coverage
+uv run pytest --cov=app        # 65 tests, ~70 s, 86% coverage
 uv run python scripts/concurrency.py --base http://localhost:4005
 ```
 

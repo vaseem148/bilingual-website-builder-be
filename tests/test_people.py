@@ -1,9 +1,13 @@
 """Accounts, sessions, workspaces, invites and roles."""
 
+from datetime import UTC, datetime, timedelta
+
 import httpx
+from sqlalchemy import update
 
 from app.core.config import Settings
 from app.core.db import Database
+from app.modules.auth.models import RefreshToken
 from app.modules.workspaces.models import Role
 from tests.factories import PASSWORD, auth, make_team, make_user
 
@@ -42,6 +46,37 @@ async def test_register_login_refresh_logout(client: httpx.AsyncClient) -> None:
     assert (await client.post("/api/auth/logout")).status_code == 200
     client.cookies.clear()
     assert (await client.post("/api/auth/refresh")).status_code == 401
+
+
+async def test_a_lost_refresh_answer_keeps_the_session_and_a_stolen_token_ends_it(
+    db: Database, client: httpx.AsyncClient
+) -> None:
+    """A page that is reloaded while it loads never stores the new cookie and sends the old one."""
+
+    async def refresh(token: str) -> httpx.Response:
+        client.cookies.clear()
+        client.cookies.set("sf_refresh", token, path="/api/auth")
+        return await client.post("/api/auth/refresh")
+
+    layla = {"email": "layla@example.com", "password": PASSWORD, "name": "Layla Hassan"}
+    registered = await client.post("/api/auth/register", json=layla)
+    old = registered.cookies["sf_refresh"]
+    lost, kept = await refresh(old), await refresh(old)
+    assert lost.status_code == kept.status_code == 200
+    assert len({old, lost.cookies["sf_refresh"], kept.cookies["sf_refresh"]}) == 3
+    newest = await refresh(kept.cookies["sf_refresh"])
+    assert newest.status_code == 200
+
+    async with db.session() as session, session.begin():
+        await session.execute(
+            update(RefreshToken)
+            .where(RefreshToken.rotated_at.is_not(None))
+            .values(rotated_at=datetime.now(UTC) - timedelta(minutes=5))
+        )
+    replayed = await refresh(old)
+    assert replayed.status_code == 401
+    assert replayed.json()["error"]["code"] == "REFRESH_REUSED"
+    assert (await refresh(newest.cookies["sf_refresh"])).status_code == 401
 
 
 async def test_requests_without_a_token_are_rejected(client: httpx.AsyncClient) -> None:
